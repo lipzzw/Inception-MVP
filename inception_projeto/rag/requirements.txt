@@ -1,0 +1,3 @@
+google-genai
+numpy
+# pip install "psycopg[binary]"  (só para PostgreSQL)

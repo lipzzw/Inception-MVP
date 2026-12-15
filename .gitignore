@@ -1,0 +1,25 @@
+# Variáveis de ambiente e segredos
+.env
+*.env
+
+# Bancos de dados locais e backups
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.bak
+
+# Cache e ambientes Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+
+# Arquivos de sistema / IDEs
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
