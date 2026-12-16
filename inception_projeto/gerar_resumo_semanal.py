@@ -15,13 +15,15 @@ from rag.manager import MemoryManager
 
 def montar_resumo(analises: Analises, memoria: MemoryManager, hoje: date) -> str | None:
     inicio = hoje - timedelta(days=6)
-    atual = analises.gastos_por_categoria(inicio.isoformat(), hoje.isoformat())
-    atual = {c: v for c, v in atual.items() if v > 0}
+    def gastos(d1: date, d2: date) -> dict[str, float]:
+        r = analises.gastos_por_categoria(d1.isoformat(), d2.isoformat())
+        return {i["categoria"]: i["gasto_liquido"] for i in r.get("itens", [])
+                if i["gasto_liquido"] > 0}
+
+    atual = gastos(inicio, hoje)
     if not atual:
         return None
-    antes = analises.gastos_por_categoria(
-        (inicio - timedelta(days=7)).isoformat(),
-        (inicio - timedelta(days=1)).isoformat())
+    antes = gastos(inicio - timedelta(days=7), inicio - timedelta(days=1))
     partes = [f"Semana de {inicio:%d/%m} a {hoje:%d/%m/%Y}: maiores gastos em "
               f"{', '.join(list(atual)[:3])}."]
     for categoria, valor in list(atual.items())[:3]:

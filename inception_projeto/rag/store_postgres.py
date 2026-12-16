@@ -22,17 +22,20 @@ def _literal(vector: Vector) -> str:
 
 class PgVectorStore(VectorStore):
     def __init__(self, dsn: str) -> None:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        self._open = lambda: psycopg.connect(dsn, row_factory=dict_row)
+        self._dsn = dsn
         schema = Path(__file__).with_name("rag_schema_postgres.sql").read_text("utf-8")
         with self._open() as con:
             con.execute(schema)
 
+    def _open(self) -> Any:
+        import psycopg
+        from psycopg.rows import dict_row
+        return psycopg.connect(self._dsn, row_factory=dict_row)
+
     def _query(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         with self._open() as con:
-            return con.execute(sql, params).fetchall()
+            rows: list[dict[str, Any]] = con.execute(sql, params).fetchall()
+            return rows
 
     @staticmethod
     def _memory(row: dict[str, Any]) -> Memory:

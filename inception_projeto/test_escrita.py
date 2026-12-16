@@ -19,7 +19,7 @@ def main() -> None:
         banco = Path(pasta) / "teste.db"
         migrar(banco)
         migrar(banco)  # idempotente
-        w, a = Escritor(banco, HOJE), Analises(banco)
+        w, a = Escritor(banco, HOJE), Analises(banco, HOJE)
 
         def gravar(operacao: str, /, **args: Any) -> str:
             return w.gravar(tools_escrita.preparar(w, operacao, args))
@@ -29,7 +29,8 @@ def main() -> None:
         gravar("registrar_gasto", descricao="Fone bluetooth", valor="149,90",
                categoria="compras", forma_pagamento="credito", conta="nubank", parcelas=3)
         assert a.parcelas_em_aberto()["total_estimado"] == 149.9
-        assert a.gastos_por_categoria("2026-12-01", "2026-12-31") == {"compras": 49.97}
+        itens = a.gastos_por_categoria("2026-12-01", "2026-12-31")["itens"]
+        assert [(i["categoria"], i["gasto_liquido"]) for i in itens] == [("compras", 49.97)]
 
         gravar("definir_orcamento", categoria="alimentacao", limite=600)
         retorno = gravar("registrar_gasto", descricao="Almoço", valor=35,

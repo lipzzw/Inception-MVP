@@ -1,22 +1,15 @@
 """Testa a memória sem internet: python test_rag.py"""
 from __future__ import annotations
 
-import sys
 import tempfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-RAIZ_PROJETO = Path(__file__).resolve().parent.parent
-PASTA_RAG = Path(__file__).resolve().parent
-for caminho in (str(RAIZ_PROJETO), str(PASTA_RAG)):
-    if caminho not in sys.path:
-        sys.path.insert(0, caminho)
-
 from database_writer import Escritor
 from db_setup import migrar
+from gerar_resumo_semanal import gerar
 from inception.analises import Analises
 from rag.embeddings import HashEmbeddingProvider
-from rag.gerar_resumo_semanal import gerar
 from rag.interfaces import VectorStore
 from rag.manager import MemoryManager, RagSettings
 from rag.store_sqlite import SQLiteVectorStore

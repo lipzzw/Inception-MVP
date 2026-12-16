@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from inception.conversores import converter_data, converter_valor, normalizar_texto
+from inception.validacao import limpar
 
 FORMAS = ("pix", "credito", "debito", "dinheiro", "boleto")
 
@@ -68,10 +69,13 @@ def _inteiro(valor: object, nome: str, minimo: int, maximo: int) -> int:
     return numero
 
 
-def _texto(valor: object, nome: str) -> str:
-    texto = str(valor or "").strip()
+def _texto(valor: object, nome: str, maximo: int = 200) -> str:
+    """Texto livre do usuário/modelo: sem caracteres de controle e com limite."""
+    texto = limpar(valor, None)
     if not texto:
         raise ValueError(f"informe: {nome}")
+    if len(texto) > maximo:
+        raise ValueError(f"{nome} passa de {maximo} caracteres")
     return texto
 
 
@@ -79,7 +83,7 @@ class Escritor:
     def __init__(self, caminho_db: str | Path, hoje: date | None = None) -> None:
         self.caminho = Path(caminho_db).expanduser().resolve()
         if not self.caminho.is_file():
-            raise FileNotFoundError(f"banco não encontrado: {self.caminho}")
+            raise FileNotFoundError(f"banco não encontrado: {self.caminho.name}")
         self.hoje = hoje or date.today()
 
     @contextmanager
@@ -110,8 +114,23 @@ class Escritor:
                 "estejam usando o banco e tente de novo.") from erro
 
     # -- auxiliares -------------------------------------------------------
+    def _limite_data(self, dia: date) -> date:
+        if not 2000 <= dia.year <= self.hoje.year + 10:
+            raise ValueError(f"data fora do intervalo aceito: {dia:%d/%m/%Y}")
+        return dia
+
     def _data(self, valor: object) -> date:
-        return converter_data(valor) if valor else self.hoje
+        return self._limite_data(converter_data(valor)) if valor else self.hoje
+
+    def _duplicata(self, data: date, descricao: str, centavos_: int, conta: str,
+                   tipo: str) -> list[str]:
+        """Aviso (não bloqueio): a mesma linha já existe."""
+        igual = self._consultar(
+            "SELECT 1 FROM lancamentos WHERE data = ? AND lower(descricao) = lower(?) "
+            "AND CAST(ROUND(valor * 100) AS INTEGER) = ? AND lower(conta_ou_cartao) = "
+            "lower(?) AND tipo = ?", (data.isoformat(), descricao, centavos_, conta, tipo))
+        return ["já existe um lançamento igual (mesma data, valor e descrição): "
+                "confirme só se for outro"] if igual else []
 
     def _categoria(self, slug: object) -> str:
         nome = _texto(slug, "categoria")
@@ -193,6 +212,11 @@ class Escritor:
         valor_e_da_parcela: bool = False,
     ) -> Plano:
         descricao, categoria = _texto(descricao, "descrição"), self._categoria(categoria)
+        if categoria in ("receitas", "transferencia_interna"):
+            raise ValueError(
+                "gasto não pode usar 'receitas' nem 'transferencia_interna': para "
+                "dinheiro entre contas use registrar_transferencia, para devolução "
+                "use registrar_estorno")
         if forma_pagamento not in FORMAS:
             raise ValueError(f"pergunte a forma de pagamento: {FORMAS}")
         n = _inteiro(parcelas or 1, "parcelas", 1, 72)
@@ -234,6 +258,8 @@ class Escritor:
             parcelamento = (f"{n}x ({partes}), uma por mês até "
                             f"{somar_meses(compra, n - 1):%m/%Y}")
         avisos = []
+        if n == 1:
+            avisos += self._duplicata(compra, descricao, total, nome, "saida")
         if tipo_conta == "cartao" and not primeiro_venc:
             avisos.append("cartão sem dia de vencimento cadastrado: fica sem vencimento")
         return Plano("registrar_gasto", {
@@ -249,7 +275,9 @@ class Escritor:
         conta: str | None = None, data: str | None = None,
     ) -> Plano:
         descricao, total = _texto(descricao, "descrição"), centavos(valor)
-        forma = forma_pagamento if forma_pagamento in FORMAS[:1] + FORMAS[2:] else None
+        if forma_pagamento not in (None, "pix", "debito", "dinheiro", "boleto"):
+            raise ValueError("receita: forma deve ser pix, debito, dinheiro ou boleto")
+        forma = forma_pagamento
         nome, _ = self._conta(conta, forma or "pix")
         quando = self._data(data)
 
@@ -269,7 +297,8 @@ class Escritor:
                      {"descricao": descricao, "centavos": total, "data": quando}, [
                          ("Tipo", "Receita"), ("Descrição", descricao),
                          ("Valor", reais(total)), ("Conta", nome),
-                         ("Data", f"{quando:%d/%m/%Y}")], aplicar)
+                         ("Data", f"{quando:%d/%m/%Y}")], aplicar,
+                     self._duplicata(quando, descricao, total, nome, "entrada"))
 
     def editar_lancamento(
         self, id_lancamento: str, valor: Any = None, descricao: str | None = None,
@@ -289,7 +318,7 @@ class Escritor:
             mudancas.update(categoria=self._categoria(categoria),
                             categoria_origem="usuario")
         if data:
-            mudancas["data"] = converter_data(data).isoformat()
+            mudancas["data"] = self._limite_data(converter_data(data)).isoformat()
         if natureza:
             if natureza not in ("pago", "pendente"):
                 raise ValueError("natureza deve ser pago ou pendente")
@@ -307,8 +336,10 @@ class Escritor:
                   f"{atual[0]['data']} {atual[0]['descricao']}")]
         linhas += [(c, f"{atual[0][c]} → {v}") for c, v in mudancas.items()
                    if c not in ("categoria_origem", "natureza_inferida")]
+        avisos = ["este lançamento faz parte de um parcelamento: só esta parcela muda"
+                  ] if atual[0]["total_parcelas"] else []
         return Plano("editar_lancamento", {"id": id_lancamento, **mudancas},
-                     linhas, aplicar)
+                     linhas, aplicar, avisos)
 
     def excluir_lancamento(self, id_lancamento: str) -> Plano:
         atual = self._consultar("SELECT * FROM lancamentos WHERE id_lancamento = ?",
@@ -327,7 +358,8 @@ class Escritor:
         return Plano("excluir_lancamento", {"apagado": copia}, [
             ("Tipo", "EXCLUSÃO"), ("Lançamento", copia["descricao"]),
             ("Data", copia["data"]), ("Valor", reais(round(copia["valor"] * 100)))],
-            aplicar, ["apenas esta linha; outras parcelas continuam"])
+            aplicar, ["apenas esta linha; outras parcelas ou a outra ponta de uma "
+                      "transferência continuam"])
 
     # -- assinaturas e contas recorrentes ---------------------------------
     def criar_recorrencia(
@@ -497,9 +529,83 @@ class Escritor:
                          ("Primeira parcela", f"{somar_meses(quando, 1, dia):%d/%m/%Y}")],
                      aplicar, ["parcelas menores que o valor: confira"] if custo < 0 else [])
 
+    # -- estorno e transferência entre contas -----------------------------
+    def registrar_estorno(self, id_lancamento: str, valor: Any = None,
+                          data: str | None = None) -> Plano:
+        """Devolução de uma compra: entrada na mesma conta e categoria."""
+        linha = self._consultar("SELECT * FROM lancamentos WHERE id_lancamento = ?",
+                                (id_lancamento,))
+        if not linha:
+            raise ValueError("lançamento não encontrado; use buscar_lancamentos")
+        original = linha[0]
+        if original["tipo"] != "saida" or original["categoria"] == "transferencia_interna":
+            raise ValueError("só é possível estornar uma compra ou gasto")
+        ja = self._consultar(
+            "SELECT COALESCE(SUM(CAST(ROUND(valor * 100) AS INTEGER)), 0) AS c "
+            "FROM lancamentos WHERE estorno_de = ?", (id_lancamento,))[0]["c"]
+        disponivel = round(original["valor"] * 100) - ja
+        if disponivel <= 0:
+            raise ValueError("esta compra já foi totalmente estornada")
+        total = centavos(valor) if valor is not None else disponivel
+        if total > disponivel:
+            raise ValueError(f"o estorno máximo possível é {reais(disponivel)}")
+        quando = self._data(data)
+        cartao = original["tipo_conta"] == "cartao"
+
+        def aplicar(con: sqlite3.Connection) -> str:
+            self._inserir(
+                con, data=quando.isoformat(), descricao=f"ESTORNO {original['descricao']}"[:200],
+                valor=total / 100, tipo="entrada", categoria=original["categoria"],
+                conta_ou_cartao=original["conta_ou_cartao"],
+                tipo_conta=original["tipo_conta"], forma_pagamento=original["forma_pagamento"],
+                natureza="pendente" if cartao or quando > self.hoje else "pago",
+                estorno_de=id_lancamento)
+            return self._situacao_categoria(con, original["categoria"],
+                                            quando.isoformat()[:7])
+
+        avisos = ["no cartão, o estorno abate a fatura (fica pendente)"] if cartao else []
+        if original["total_parcelas"]:
+            avisos.append("compra parcelada: o estorno é lançado uma vez, não por parcela")
+        return Plano("registrar_estorno", {"id": id_lancamento, "centavos": total}, [
+            ("Tipo", "Estorno"), ("Compra", original["descricao"]),
+            ("Valor", reais(total)), ("Conta", original["conta_ou_cartao"]),
+            ("Categoria", original["categoria"]), ("Data", f"{quando:%d/%m/%Y}")],
+            aplicar, avisos)
+
+    def registrar_transferencia(self, origem: str, destino: str, valor: Any,
+                                data: str | None = None) -> Plano:
+        """Dinheiro entre contas próprias. Fica fora dos totais (não é gasto)."""
+        de, _ = self._conta(_texto(origem, "origem"), "pix")
+        para, _ = self._conta(_texto(destino, "destino"), "pix")
+        if de.casefold() == para.casefold():
+            raise ValueError("origem e destino são a mesma conta")
+        total, quando = centavos(valor), self._data(data)
+        grupo = novo_id()
+
+        def aplicar(con: sqlite3.Connection) -> str:
+            for nome in (de, para):
+                con.execute("INSERT INTO contas (nome, tipo) VALUES (?, 'conta') "
+                            "ON CONFLICT (nome, tipo) DO NOTHING", (nome,))
+            comuns: dict[str, Any] = {
+                "data": quando.isoformat(), "valor": total / 100,
+                "categoria": "transferencia_interna", "tipo_conta": "conta",
+                "natureza": "pendente" if quando > self.hoje else "pago",
+                "grupo_id": grupo, "forma_pagamento": "pix"}
+            self._inserir(con, descricao=f"TRANSFERENCIA PARA {para}", tipo="saida",
+                          conta_ou_cartao=de, **comuns)
+            self._inserir(con, descricao=f"TRANSFERENCIA DE {de}", tipo="entrada",
+                          conta_ou_cartao=para, **comuns)
+            return "Duas linhas criadas; ficam fora dos totais de gasto e receita."
+
+        return Plano("registrar_transferencia", {"de": de, "para": para, "centavos": total}, [
+            ("Tipo", "Transferência entre contas"), ("De", de), ("Para", para),
+            ("Valor", reais(total)), ("Data", f"{quando:%d/%m/%Y}")], aplicar)
+
     # -- orçamento, metas, contas -----------------------------------------
     def definir_orcamento(self, categoria: str, limite: Any) -> Plano:
         categoria, total = self._categoria(categoria), centavos(limite)
+        if categoria in ("receitas", "transferencia_interna"):
+            raise ValueError("orçamento só vale para categorias de gasto")
 
         def aplicar(con: sqlite3.Connection) -> str:
             con.execute("INSERT INTO orcamentos VALUES (?, ?) ON CONFLICT (categoria) "
@@ -513,7 +619,7 @@ class Escritor:
 
     def criar_meta(self, nome: str, valor_alvo: Any, prazo: str | None = None) -> Plano:
         nome, alvo = _texto(nome, "nome da meta"), centavos(valor_alvo)
-        limite = converter_data(prazo, "prazo") if prazo else None
+        limite = self._limite_data(converter_data(prazo, "prazo")) if prazo else None
         if limite and limite < self.hoje:
             raise ValueError("o prazo já passou; pergunte a data correta")
 
@@ -528,9 +634,11 @@ class Escritor:
                         + limite.month - self.hoje.month)
             return f"Guardando cerca de {reais(alvo // meses)} por mês você chega lá."
 
+        existe = self._consultar("SELECT 1 FROM metas WHERE nome = ?", (nome,))
         return Plano("criar_meta", {"nome": nome, "centavos": alvo, "prazo": limite}, [
             ("Tipo", "Meta"), ("Nome", nome), ("Alvo", reais(alvo)),
-            ("Prazo", f"{limite:%d/%m/%Y}" if limite else "sem prazo")], aplicar)
+            ("Prazo", f"{limite:%d/%m/%Y}" if limite else "sem prazo")], aplicar,
+            ["a meta já existe: alvo e prazo serão substituídos"] if existe else [])
 
     def aportar_meta(self, nome: str, valor: Any) -> Plano:
         meta, total = self._achar("metas", "nome", nome), centavos(valor)

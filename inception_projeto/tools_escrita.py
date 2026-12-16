@@ -37,6 +37,12 @@ DEFINICOES = [
        data=DATA, parcelas=INTEIRO,
        valor_e_da_parcela={"type": "boolean",
                            "description": "true se o valor for de CADA parcela"}),
+    _f("registrar_estorno", "Devolução (total ou parcial) de uma compra já registrada. "
+       "Obtenha o id com buscar_lancamentos.", "id_lancamento",
+       id_lancamento=_s(), valor=DINHEIRO, data=DATA),
+    _f("registrar_transferencia", "Dinheiro movido entre contas do próprio usuário "
+       "(não é gasto nem receita).", "origem destino valor", origem=_s(), destino=_s(),
+       valor=DINHEIRO, data=DATA),
     _f("registrar_receita", "Dinheiro recebido.", "descricao valor",
        descricao=_s(), valor=DINHEIRO, forma_pagamento=FORMA, conta=_s(), data=DATA),
     _f("editar_lancamento", "Corrige ou marca como pago um lançamento. Obtenha o id "

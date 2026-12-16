@@ -18,6 +18,7 @@ COLUNAS_NOVAS = {
     "forma_pagamento": "TEXT",  # pix, credito, debito, dinheiro, boleto
     "grupo_id": "TEXT",         # liga as parcelas de uma compra/empréstimo
     "recorrencia_id": "TEXT",   # liga o pagamento à assinatura/conta
+    "estorno_de": "TEXT",       # id da compra original, quando for estorno
 }
 
 TABELAS = """
@@ -76,6 +77,7 @@ CREATE TABLE IF NOT EXISTS auditoria (
     detalhes TEXT NOT NULL           -- JSON dos argumentos e do que foi apagado
 );
 CREATE INDEX IF NOT EXISTS ix_lanc_grupo ON lancamentos (grupo_id);
+CREATE INDEX IF NOT EXISTS ix_lanc_estorno ON lancamentos (estorno_de);
 CREATE INDEX IF NOT EXISTS ix_lanc_recorrencia ON lancamentos (recorrencia_id, data);
 CREATE INDEX IF NOT EXISTS ix_recorrentes_venc
     ON assinaturas_recorrentes (proximo_vencimento) WHERE ativa = 1;
