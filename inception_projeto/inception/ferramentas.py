@@ -9,7 +9,7 @@ from .analises import Analises
 
 NOMES = (
     "resumo_periodo", "gastos_por_categoria", "buscar_lancamentos",
-    "comparar_meses", "vencimentos", "detectar_anomalias",
+    "comparar_meses", "vencimentos", "detectar_anomalias", "baseline_categoria",
     "detectar_assinaturas", "parcelas_em_aberto", "detectar_emprestimos",
     "calcular_sobra", "simular_orcamento", "panorama",
 )
@@ -46,11 +46,27 @@ def definicoes(nomes: tuple[str, ...] = NOMES) -> list[dict[str, Any]]:
     return saida
 
 
-def executar(analises: Analises, nome: str, argumentos: dict[str, Any]) -> Any:
-    """Despacha uma chamada do modelo. Erros voltam como dado, para ele corrigir."""
+def _erro(codigo: str, mensagem: str) -> dict[str, Any]:
+    return {"ok": False, "erro": {"codigo": codigo, "campo": None, "mensagem": mensagem}}
+
+
+def executar(analises: Analises, nome: str, argumentos: dict[str, Any]) -> dict[str, Any]:
+    """Despacha uma chamada do modelo. Todo erro volta como dado estruturado,
+    sem traceback, caminho de arquivo ou detalhe interno."""
     if nome not in NOMES:
-        return {"erro": f"ferramenta desconhecida: {nome}"}
+        return _erro("ferramenta_desconhecida", f"ferramenta inexistente: {nome[:40]}")
+    if not isinstance(argumentos, dict):
+        return _erro("argumentos_invalidos", "os argumentos devem ser um objeto")
+    funcao = getattr(analises, nome)
+    permitidos = set(inspect.signature(funcao).parameters)
+    extras = sorted(set(argumentos) - permitidos)
+    if extras:
+        return _erro("argumentos_invalidos", f"parâmetros desconhecidos: {extras}")
     try:
-        return getattr(analises, nome)(**argumentos)
-    except (TypeError, ValueError) as erro:
-        return {"erro": str(erro)}
+        resultado: dict[str, Any] = funcao(**argumentos)
+        return resultado
+    except TypeError:  # parâmetro obrigatório ausente
+        return _erro("argumentos_invalidos",
+                     f"faltam parâmetros obrigatórios; use {sorted(permitidos)}")
+    except Exception:  # sqlite3.Error etc.: nada interno vaza para o modelo
+        return _erro("erro_interno", "falha ao consultar o banco; tente novamente")
