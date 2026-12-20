@@ -17,6 +17,12 @@ from .agentes import AGENTES
 from .conversores import normalizar_texto
 from .validacao import limpar
 
+RODAPE_SIMULACAO = (
+    "Esta é uma simulação baseada apenas nos valores informados no chat "
+    "(ainda não salvo no banco). Se quiser registrar, chame o @diario "
+    "(ele mostra a prévia e pede confirmação)."
+)
+
 LIMITE_MENSAGEM = 2000
 MIN_ROTA = 2             # pontuação mínima para escolher um agente
 SECUNDARIO_MIN = 3       # pontuação mínima para chamar um segundo agente
@@ -35,7 +41,7 @@ PADROES: dict[str, tuple[_P, ...]] = {
         (r"\b(vence\w*|vencimento\w*|atrasad\w*|pendente\w*|a pagar|boleto\w*|fatura\w*)", 3, False),
         (r"\b(alerta\w*|anomali\w*|estranh\w*|duplicad\w*|cobranca\w*|cobrou|cobraram)", 3, False),
         (r"\b(apag\w*|exclu\w*|delet\w*|remov\w*|edit\w*|corrig\w*|cancel\w*|altera\w*)", 2, True),
-        (r"^(?!.*\?).*\b(assinatura|conta de \w+)\b.*\d+[.,]\d{2}", 2, True),
+        (r"^(?!.*\?).*\b(assinaturas?|recorrentes?|mensalidades?|contas?)\b.*\b\d+(?:[.,]\d{1,2})?\b", 3, True),
         (r"\b(hoje|ontem|amanha|essa semana|esta semana)\b", 1, False),
         (r"\b(cartao|salario)\b", 1, False),
     ),
