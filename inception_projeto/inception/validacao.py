@@ -26,6 +26,14 @@ class ErroEntrada(ValueError):
         return {"codigo": self.codigo, "campo": self.campo, "mensagem": self.mensagem}
 
 
+def erro_generico(erro: ValueError) -> dict[str, Any]:
+    """Erro de validação como dado estruturado, com a mensagem já limpa."""
+    if isinstance(erro, ErroEntrada):
+        return erro.como_dict()
+    return {"codigo": "entrada_invalida", "campo": None,
+            "mensagem": limpar(str(erro), 200)}
+
+
 def data_iso(valor: object, campo: str) -> date:
     """Só aceita YYYY-MM-DD, entre os anos permitidos."""
     if not isinstance(valor, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", valor.strip()):

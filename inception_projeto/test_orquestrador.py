@@ -49,16 +49,20 @@ class Executor:
 
 
 # -- roteamento de um único agente --------------------------------------------
-@caso("roteamento simples: 16 frases vão para o especialista certo")
+@caso("roteamento simples: 20 frases vão para o especialista certo")
 def _() -> None:
     tabela = {
         "diario": ["gastei 35 reais no almoco hoje no pix", "recebi 2500 de salario hoje",
                    "paguei a fatura do nubank de 850", "o que vence essa semana?",
                    "comprei um fone bluetooth por 149,90 no cartao nubank em 3x",
                    "cancelei a assinatura disney plus", "tem alguma cobranca duplicada?",
-                   "o cartão do inter fecha dia 3 e vence dia 10"],
+                   "o cartão do inter fecha dia 3 e vence dia 10",
+                   "registrar vários gastos de ontem",
+                   "lança esses gastos: padaria 12, uber 20, farmácia 45",
+                   "anota: mercado 80, padaria 12"],
         "habitos": ["compare meus gastos com o mes passado", "quais assinaturas eu tenho",
-                    "meu gasto com alimentacao esta subindo?"],
+                    "meu gasto com alimentacao esta subindo?",
+                    "meu registro de gastos por categoria"],
         "planejador": ["quanto sobrou este mes?", "definir orcamento de 600 reais por mes para alimentacao",
                        "criar meta de 5000 reais para viagem ate dezembro",
                        "guardei 200 reais na meta viagem", "simule cortar 20% da alimentacao",

@@ -46,8 +46,8 @@ DIARIO = Agente(
     "lançar gastos e receitas, pagar faturas, vencimentos, anomalias",
     ("vencimentos", "detectar_anomalias", "baseline_categoria", "detectar_assinaturas",
      "panorama", "buscar_lancamentos"),
-    ("registrar_gasto", "registrar_receita", "registrar_estorno", "registrar_transferencia",
-     "editar_lancamento", "excluir_lancamento", "criar_recorrencia", "pagar_recorrencia",
+    ("registrar_gasto", "registrar_receita", "registrar_lote", "registrar_estorno",
+     "registrar_transferencia", "editar_lancamento", "excluir_lancamento", "criar_recorrencia", "pagar_recorrencia",
      "cancelar_recorrencia", "pagar_fatura", "atualizar_conta"),
 )
 HABITOS = Agente(

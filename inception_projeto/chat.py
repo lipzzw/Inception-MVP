@@ -20,6 +20,7 @@ from google import genai
 from google.genai import errors, types
 
 import tools_escrita
+from acoes import GuardaDeAcoes
 from database_writer import Escritor
 from db_setup import migrar
 from inception.agentes import AGENTES, Agente
@@ -36,7 +37,6 @@ MODELOS = (os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
 MAX_PASSOS = 8
 MAX_HISTORICO = 20  # curto prazo: últimos 10 turnos
 TEMPORARIOS = (429, 500, 502, 503, 504)
-SIM = {"sim", "s", "confirmar", "confirmo", "ok"}
 DICA_MEMORIA = ("Ao surgir preferência, motivo de gasto, contexto de meta ou restrição "
                 "relevante, chame registrar_memoria_contextual.")
 
@@ -55,34 +55,40 @@ def gerar(cliente: Any, modelo: str, **kwargs: Any) -> Any:
 
 
 def executar_escrita(escritor: Escritor, nome: str, args: dict[str, Any],
-                     auto: bool, perguntar: Callable[[str], str]) -> dict[str, Any]:
+                     auto: bool, perguntar: Callable[[str], str],
+                     guarda: GuardaDeAcoes | None = None,
+                     origem: str = "") -> dict[str, Any]:
     """A trava de segurança: quem confirma é o usuário, nunca o modelo.
 
-    Ação de alto impacto exige digitar 'confirmar' (nem 'sim' nem --auto-confirm bastam).
+    Passa pelo GuardaDeAcoes (o mesmo que a API/PWA vai usar): o modelo só
+    PROPÕE; a gravação revalida tudo e recusa se a prévia mudou. Ação de alto
+    impacto exige digitar 'confirmar' (nem 'sim' nem --auto-confirm bastam).
     """
+    guarda = guarda or GuardaDeAcoes(escritor)
     try:
-        plano = tools_escrita.preparar(escritor, nome, args)
+        acao = guarda.propor(nome, args, origem)
     except (TypeError, ValueError) as erro:
         return {"status": "falta_informacao", "detalhe": str(erro)}
     except Exception:  # erro interno: nada técnico vai para o modelo
         return {"status": "erro", "detalhe": "falha interna ao preparar o registro"}
-    print(f"\nConfira antes de gravar:\n{plano.resumo()}")
-    if plano.alto_impacto:
+    print(f"\nConfira antes de gravar:\n{acao.previa}")
+    if acao.alto_impacto:
         resposta = perguntar("Digite 'confirmar' para prosseguir (ou cancelar): ").strip()
-        aceito = resposta.lower() == "confirmar"
     else:
         resposta = "sim" if auto else perguntar("Confirmar? (sim/cancelar): ").strip()
-        aceito = resposta.lower() in SIM
-    if not aceito:
+    resultado = guarda.confirmar(acao.id, resposta)
+    if not resultado.ok:
+        falha = resultado.erro or {}
+        codigo = falha.get("codigo")
+        if codigo == "confirmacao_invalida":  # o usuário não confirmou
+            guarda.cancelar(acao.id)
+            print("✖ Nada foi gravado.")
+            return {"status": "cancelado", "usuario_disse": limpar(resposta, 200)}
         print("✖ Nada foi gravado.")
-        return {"status": "cancelado", "usuario_disse": limpar(resposta, 200)}
-    try:
-        retorno = escritor.gravar(plano)
-    except Exception:  # a transação já foi desfeita
-        print("✖ Falha ao gravar; nada foi salvo.")
-        return {"status": "erro", "detalhe": "falha ao gravar; nenhuma alteração foi feita"}
-    print(f"✔ Gravado. {retorno}")  # impresso mesmo se a API falhar depois
-    return {"status": "gravado", "retorno": retorno, "registro": plano.resumo()}
+        return {"status": "erro", "detalhe": limpar(str(falha.get("mensagem", "")), 200)
+                or "falha ao gravar; nenhuma alteração foi feita"}
+    print(f"✔ Gravado. {resultado.retorno}")  # impresso mesmo se a API falhar depois
+    return {"status": "gravado", "retorno": resultado.retorno, "registro": acao.previa}
 
 
 def contexto_memoria(memoria: MemoryManager | None, pergunta: str, agente: str) -> str:
@@ -112,7 +118,8 @@ def _turno(modelo: str, gravados: list[str], fontes: list[Any], cliente: Any,
            agente: Agente, analises: Analises, escritor: Escritor, historico: list[Any],
            pergunta: str, auto: bool, perguntar: Callable[[str], str],
            memoria: MemoryManager | None, contexto: str,
-           permitir_escrita: bool, foco: str | None) -> str:
+           permitir_escrita: bool, foco: str | None,
+           guarda: GuardaDeAcoes | None = None) -> str:
     permitidas = set(agente.escrita) if permitir_escrita else set()
     definicoes = agente.definicoes() + [
         d for d in tools_escrita.DEFINICOES if d["name"] in permitidas]
@@ -158,7 +165,8 @@ def _turno(modelo: str, gravados: list[str], fontes: list[Any], cliente: Any,
                     saida = {"status": "negado",
                              "detalhe": "ferramenta indisponível para este agente neste turno"}
                 else:
-                    saida = executar_escrita(escritor, nome, args, auto, perguntar)
+                    saida = executar_escrita(escritor, nome, args, auto, perguntar,
+                                             guarda, agente.nome)
                     if saida["status"] == "gravado":
                         gravados.append(f"{nome} {json.dumps(args, ensure_ascii=False)[:200]}")
             else:
@@ -174,7 +182,8 @@ def responder_especialista(
         cliente: Any, agente: Agente, analises: Analises, escritor: Escritor,
         historico: list[Any], pergunta: str, gravados: list[str], auto: bool = False,
         perguntar: Callable[[str], str] = input, memoria: MemoryManager | None = None,
-        permitir_escrita: bool = True, foco: str | None = None) -> Resposta:
+        permitir_escrita: bool = True, foco: str | None = None,
+        guarda: GuardaDeAcoes | None = None) -> Resposta:
     """Se um modelo cair, refaz o turno com o próximo, desde que nada tenha sido
     gravado (assim um registro nunca é repetido)."""
     contexto = contexto_memoria(memoria, pergunta, agente.nome)
@@ -183,7 +192,7 @@ def responder_especialista(
         try:
             texto = _turno(modelo, gravados, fontes, cliente, agente, analises, escritor,
                            historico, pergunta, auto, perguntar, memoria, contexto,
-                           permitir_escrita, foco)
+                           permitir_escrita, foco, guarda)
             return Resposta(texto, fontes)
         except errors.APIError as erro:
             trocavel = erro.code in (*TEMPORARIOS, 404)  # 404: modelo retirado
@@ -237,6 +246,7 @@ def main() -> None:
     migrar(opcoes.banco)
     cliente = genai.Client()
     analises, escritor = Analises(opcoes.banco), Escritor(opcoes.banco)
+    guarda = GuardaDeAcoes(escritor)  # único ponto de confirmação das gravações
     historico: list[Any] = []
     gravados: list[str] = []
     memoria: MemoryManager | None = None
@@ -251,7 +261,7 @@ def main() -> None:
     def executar(nome: str, mensagem: str, escrita: bool, foco: str | None) -> Resposta:
         return responder_especialista(
             cliente, AGENTES[nome], analises, escritor, historico, mensagem, gravados,
-            opcoes.auto_confirm, input, memoria, escrita, foco)
+            opcoes.auto_confirm, input, memoria, escrita, foco, guarda)
 
     orq = Orquestrador(
         executar, lambda p, parciais: sintetizar_llm(cliente, p, parciais),

@@ -21,6 +21,15 @@ from inception.conversores import converter_data, converter_valor, normalizar_te
 from inception.validacao import limpar
 
 FORMAS = ("pix", "credito", "debito", "dinheiro", "boleto")
+MAX_LOTE = 30
+# tipo do item -> (campos aceitos, campos obrigatórios)
+CAMPOS_LOTE: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "gasto": (frozenset({"descricao", "valor", "categoria", "forma_pagamento", "conta",
+                         "data", "parcelas", "valor_e_da_parcela"}),
+              frozenset({"descricao", "valor", "categoria", "forma_pagamento"})),
+    "receita": (frozenset({"descricao", "valor", "forma_pagamento", "conta", "data"}),
+                frozenset({"descricao", "valor"})),
+}
 
 
 @dataclass
@@ -30,10 +39,15 @@ class Plano:
     linhas: list[tuple[str, str]]            # resumo mostrado ao usuário
     aplicar: Callable[[sqlite3.Connection], str]  # devolve o retorno pós-gravação
     avisos: list[str] = field(default_factory=list)
+    alto_impacto: bool = False  # exige digitar 'confirmar', mesmo em --auto-confirm
+    itens: list[dict[str, Any]] = field(default_factory=list)  # prévia de lotes
 
     def resumo(self) -> str:
         texto = [f"  {rotulo}: {valor}" for rotulo, valor in self.linhas]
-        return "\n".join(texto + [f"  ⚠ {a}" for a in self.avisos])
+        texto += [f"  {i['n']:>2}. {i['tipo']} | {i['descricao']} | {i['valor']} | "
+                  f"{i['categoria']} | {i['data']}" for i in self.itens]
+        cabecalho = ["  ⚠ AÇÃO DE ALTO IMPACTO"] if self.alto_impacto else []
+        return "\n".join(cabecalho + texto + [f"  ⚠ {a}" for a in self.avisos])
 
 
 def reais(centavos: int) -> str:
@@ -299,6 +313,73 @@ class Escritor:
                          ("Valor", reais(total)), ("Conta", nome),
                          ("Data", f"{quando:%d/%m/%Y}")], aplicar,
                      self._duplicata(quando, descricao, total, nome, "entrada"))
+
+    # -- lote -------------------------------------------------------------
+    def registrar_lote(self, itens: list[dict[str, Any]]) -> Plano:
+        """Vários gastos/receitas de uma vez: uma prévia, uma confirmação, uma
+        transação. Tudo ou nada: se um item for inválido, nada é preparado."""
+        if not isinstance(itens, list) or not itens:
+            raise ValueError("informe uma lista com pelo menos 1 lançamento")
+        if len(itens) > MAX_LOTE:
+            raise ValueError(f"no máximo {MAX_LOTE} lançamentos por lote")
+        subplanos: list[Plano] = []
+        compactos: list[dict[str, Any]] = []
+        vistos: set[tuple[Any, ...]] = set()
+        avisos: list[str] = []
+        gastos = receitas = maior = 0
+        for n, bruto in enumerate(itens, start=1):
+            if not isinstance(bruto, dict):
+                raise ValueError(f"item {n}: deve ser um objeto")
+            campos = dict(bruto)
+            tipo = campos.pop("tipo", None)
+            if tipo not in CAMPOS_LOTE:
+                raise ValueError(f"item {n}: 'tipo' deve ser 'gasto' ou 'receita'")
+            permitidos, obrigatorios = CAMPOS_LOTE[tipo]
+            if extras := sorted(set(campos) - permitidos):
+                raise ValueError(f"item {n}: campos desconhecidos {extras}")
+            if faltam := sorted(obrigatorios - set(campos)):
+                raise ValueError(f"item {n}: faltam campos obrigatórios {faltam}")
+            try:
+                sub = (self.registrar_gasto(**campos) if tipo == "gasto"
+                       else self.registrar_receita(**campos))
+            except (ValueError, TypeError) as erro:
+                raise ValueError(f"item {n}: {erro}") from erro
+            subplanos.append(sub)
+            linhas = dict(sub.linhas)
+            valor_txt = linhas.get("Valor total") or linhas.get("Valor", "")
+            compactos.append({
+                "n": n, "tipo": linhas["Tipo"],
+                "descricao": linhas["Descrição"], "valor": valor_txt,
+                "categoria": linhas.get("Categoria", "receitas"),
+                "data": linhas["Data"]})
+            valor_c = int(sub.argumentos.get("total_centavos")
+                          or sub.argumentos.get("centavos") or 0)
+            maior = max(maior, valor_c)
+            if tipo == "gasto":
+                gastos += valor_c
+            else:
+                receitas += valor_c
+            chave = (tipo, str(sub.argumentos.get("data")), linhas["Descrição"].lower(),
+                     valor_c, str(sub.argumentos.get("conta") or linhas.get("Conta")))
+            if chave in vistos:
+                avisos.append(f"item {n}: igual a outro item do lote")
+            vistos.add(chave)
+            avisos += [f"item {n}: {a}" for a in sub.avisos]
+
+        def aplicar(con: sqlite3.Connection) -> str:
+            for sub in subplanos:  # mesma conexão: erro em um desfaz todos
+                sub.aplicar(con)
+            return (f"Lote gravado: {len(subplanos)} lançamento(s); gastos "
+                    f"{reais(gastos)}, receitas {reais(receitas)}.")
+
+        return Plano("registrar_lote", {
+            "quantidade": len(subplanos), "total_centavos": gastos,
+            "receitas_centavos": receitas, "maior_item_centavos": maior,
+            "lancamentos": compactos}, [
+            ("Operação", f"Lote de {len(subplanos)} lançamento(s)"),
+            ("Total de gastos", reais(gastos)),
+            ("Total de receitas", reais(receitas))], aplicar, avisos,
+            itens=compactos)
 
     def editar_lancamento(
         self, id_lancamento: str, valor: Any = None, descricao: str | None = None,

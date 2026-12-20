@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from database_writer import FORMAS, Escritor, Plano
+from database_writer import FORMAS, MAX_LOTE, Escritor, Plano
 
 CATEGORIAS = [
     "alimentacao", "transporte", "moradia", "saude", "lazer", "assinaturas",
@@ -37,6 +37,18 @@ DEFINICOES = [
        data=DATA, parcelas=INTEIRO,
        valor_e_da_parcela={"type": "boolean",
                            "description": "true se o valor for de CADA parcela"}),
+    _f("registrar_lote", "Vários gastos e receitas de uma vez (extrato colado, lista "
+       f"de compras). Até {MAX_LOTE} itens, uma só confirmação; se um item for "
+       "inválido, nenhum é gravado. Não use para estorno, transferência ou fatura.",
+       "itens", itens={
+           "type": "array", "minItems": 1, "maxItems": MAX_LOTE,
+           "items": {"type": "object", "required": ["tipo", "descricao", "valor"],
+                     "additionalProperties": False, "properties": {
+                         "tipo": _s(enum=["gasto", "receita"]), "descricao": _s(),
+                         "valor": DINHEIRO, "categoria": CATEGORIA,
+                         "forma_pagamento": FORMA, "conta": _s("banco ou cartão"),
+                         "data": DATA, "parcelas": INTEIRO,
+                         "valor_e_da_parcela": {"type": "boolean"}}}}),
     _f("registrar_estorno", "Devolução (total ou parcial) de uma compra já registrada. "
        "Obtenha o id com buscar_lancamentos.", "id_lancamento",
        id_lancamento=_s(), valor=DINHEIRO, data=DATA),
@@ -79,9 +91,21 @@ DEFINICOES = [
 NOMES_ESCRITA = frozenset(d["name"] for d in DEFINICOES)
 
 
+# Ações que apagam, cancelam ou comprometem dinheiro futuro.
+ALTO_IMPACTO = frozenset({"excluir_lancamento", "registrar_emprestimo",
+                          "cancelar_recorrencia", "pagar_fatura"})
+LIMITE_ALTO_CENTAVOS = 1_000_000  # R$ 10.000,00 em qualquer operação
+
+
+def _valor_alto(argumentos: dict[str, Any]) -> bool:
+    return any(isinstance(v, int) and v >= LIMITE_ALTO_CENTAVOS
+               for k, v in argumentos.items() if "centavos" in k or k == "principal")
+
+
 def preparar(escritor: Escritor, nome: str, argumentos: dict[str, Any]) -> Plano:
     """Valida e monta o plano. Não grava nada."""
     if nome not in NOMES_ESCRITA:
         raise ValueError(f"ferramenta desconhecida: {nome}")
     plano: Plano = getattr(escritor, nome)(**argumentos)
+    plano.alto_impacto = nome in ALTO_IMPACTO or _valor_alto(plano.argumentos)
     return plano

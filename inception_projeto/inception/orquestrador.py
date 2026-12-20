@@ -31,6 +31,7 @@ PADROES: dict[str, tuple[_P, ...]] = {
     "diario": (
         (r"\b(gastei|comprei|paguei|recebi|entrou|transferi|devolveram|assinei)\b", 3, True),
         (r"\b(estorn\w*|devolu\w*|reembols\w*)", 3, True),
+        (r"\b(regist(rar|re|ra|rei|rem)|lanc(a|ar|e|em|ei)|anot(a|ar|e|ei)|adicion(a|ar|e|ei)|inclu(i|ir|a))\b", 3, True),
         (r"\b(vence\w*|vencimento\w*|atrasad\w*|pendente\w*|a pagar|boleto\w*|fatura\w*)", 3, False),
         (r"\b(alerta\w*|anomali\w*|estranh\w*|duplicad\w*|cobranca\w*|cobrou|cobraram)", 3, False),
         (r"\b(apag\w*|exclu\w*|delet\w*|remov\w*|edit\w*|corrig\w*|cancel\w*|altera\w*)", 2, True),
